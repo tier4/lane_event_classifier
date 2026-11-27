@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <autoware/lanelet2_utils/intersection.hpp>
 #include <autoware/lanelet2_utils/kind.hpp>
 #include <autoware_utils_geometry/boost_geometry.hpp>
 #include <lane_event_classifier/detail/geometry_utils.hpp>
@@ -412,6 +413,19 @@ FootprintCrossing get_footprint_crossing(
     debug_notes.empty() ? std::string{"none"} : fmt::format("{}", fmt::join(debug_notes, " "))};
 }
 
+// True when a route lanelet after the lane turns left or right (docs/lane_crossing.md,
+// "Exemptions").
+bool route_turns_after(const LaneTracker & tracker, lanelet::Id lane_id)
+{
+  const auto next_ids = tracker.next_lane_ids(lane_id);
+  return std::any_of(next_ids.cbegin(), next_ids.cend(), [&tracker](const lanelet::Id next_id) {
+    const auto next_lane = tracker.get_lanelet(next_id);
+    return next_lane && tracker.is_route_primitive(next_id) &&
+           (lanelet2_utils::is_left_direction(*next_lane) ||
+            lanelet2_utils::is_right_direction(*next_lane));
+  });
+}
+
 // A crossing decision plus its diagnostic (nullopt crossing with a reason when there is none).
 struct ResolvedCrossing
 {
@@ -454,6 +468,16 @@ ResolvedCrossing resolve_crossing(
     if (target_lane_opt && lanelet2_utils::is_shoulder_lane(*target_lane_opt)) {
       return {
         std::nullopt, fmt::format("exempt: crossing target {} is a road shoulder", target_lane_id)};
+    }
+    // Onset exemption (docs/lane_crossing.md, "Exemptions"): the body enters an intersection
+    // lanelet because the route turns after the reference lane.
+    if (
+      target_lane_opt && lanelet2_utils::is_intersection_lanelet(*target_lane_opt) &&
+      route_turns_after(tracker, reference_lane.id())) {
+      return {
+        std::nullopt, fmt::format(
+                        "exempt: crossing target {} is an intersection lanelet before a route turn",
+                        target_lane_id)};
     }
   }
 

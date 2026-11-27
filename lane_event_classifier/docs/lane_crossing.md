@@ -115,6 +115,10 @@ A found crossing is dropped when any of these holds:
   intentional lane crossing.
 - The crossing target is a road shoulder. Crossing into it is the same shoulder use, from the other
   direction.
+- The crossing target is an intersection lanelet, and a route lanelet after the reference lane
+  turns left or right. The body enters the intersection because the ego starts its turn. Before a
+  route that goes straight, a crossing into an intersection lanelet still counts, for example a
+  dodge around an object just after the intersection.
 - The crossed boundary is a virtual linestring, not a real lane marking.
 
 The turn-lane and virtual-boundary exemptions are the same ones the
