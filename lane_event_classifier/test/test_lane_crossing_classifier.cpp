@@ -316,6 +316,33 @@ bool run_until_crossing(
   }
   return false;
 }
+
+// The poke of footprint_over_boundary_is_a_crossing on the given map: the body 1.0 m into 48 and
+// an object in 47 ahead, on an in-lane path. Returns true once a crossing onsets.
+bool footprint_poke_into_48_becomes_crossing(const lanelet::LaneletMapPtr & map)
+{
+  Simulator sim{map, make_config()};
+  const std::vector<lanelet::Id> route{route_ids().begin(), route_ids().end()};
+  const auto straight_trajectory = build_lane_trajectory(map, {47}, 0.3, 0.9, 20);
+  const auto & ego_in_47 = straight_trajectory.front();
+  const auto footprint = build_straddle_footprint(map, 0.6, 1.0);
+  const auto object_point = point_at_fraction(centerline_points(map, 47), 0.5);
+  const auto objects =
+    test_maps::make_objects({test_maps::make_object(object_point.x(), object_point.y())});
+  int64_t time_ms = 0;
+  for (int cycle = 0; cycle < 10; ++cycle) {
+    const auto [sec, nsec] = stamp_from_ms(time_ms);
+    const auto state = sim.step(
+      test_maps::make_trajectory_input(
+        route, ego_in_47, sec, nsec, straight_trajectory, footprint, TurnIndicatorsReport::DISABLE,
+        objects));
+    if (state == DS::INTENTIONAL_LANE_CROSSING) {
+      return true;
+    }
+    time_ms += 100;
+  }
+  return false;
+}
 }  // namespace
 
 // Onset then completion: a poke around an object onsets, and the return inside 47 completes it.
@@ -950,6 +977,41 @@ TEST(LaneCrossingTest, lane_change_regime_is_not_a_crossing)
       << "crossing from an off-route lane is a lane change";
     time_ms += 100;
   }
+}
+
+// Turn exemption: after 47 the route turns right into 1167, and the body pokes into 48, an
+// intersection lanelet. The ego starts its turn, so this is not a crossing.
+TEST(LaneCrossingTest, footprint_into_intersection_lane_before_a_route_turn_is_not_a_crossing)
+{
+  auto map = load_test_map();
+  ASSERT_TRUE(static_cast<bool>(map));
+  map->laneletLayer.get(48).attributes()["turn_direction"] = "straight";
+  map->laneletLayer.get(1167).attributes()["turn_direction"] = "right";
+  EXPECT_FALSE(footprint_poke_into_48_becomes_crossing(map))
+    << "the body enters the intersection because the route turns";
+}
+
+// After 47 the route goes straight into 1167, and the body pokes into 48, an intersection lanelet.
+// The ego dodges an object, for example one just after the intersection, so this is a crossing.
+TEST(LaneCrossingTest, footprint_into_intersection_lane_before_a_straight_route_is_a_crossing)
+{
+  auto map = load_test_map();
+  ASSERT_TRUE(static_cast<bool>(map));
+  map->laneletLayer.get(48).attributes()["turn_direction"] = "straight";
+  ASSERT_EQ(map->laneletLayer.get(1167).attribute("turn_direction").value(), "straight");
+  EXPECT_TRUE(footprint_poke_into_48_becomes_crossing(map))
+    << "the route goes straight, so the body enters the intersection to dodge the object";
+}
+
+// After 47 the route turns right into 1167, but 48 is a road lanelet: a dodge into the next lane
+// before the turn is a crossing.
+TEST(LaneCrossingTest, footprint_into_road_lane_before_a_route_turn_is_a_crossing)
+{
+  auto map = load_test_map();
+  ASSERT_TRUE(static_cast<bool>(map));
+  map->laneletLayer.get(1167).attributes()["turn_direction"] = "right";
+  EXPECT_TRUE(footprint_poke_into_48_becomes_crossing(map))
+    << "the target is a road lanelet, not the intersection of the turn";
 }
 
 }  // namespace lane_event_classifier
