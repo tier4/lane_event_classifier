@@ -888,6 +888,32 @@ TEST(LaneChangeBypassTest, bypass_end_skips_a_lane_whose_line_the_branch_does_no
   EXPECT_EQ(cycles[end].published_state, DS::LANE_FOLLOWING);
 }
 
+// S (30 m) ends before B (40.2 m), so B overlaps S1 near its end, but B crosses only the line of S.
+// The ego keeps 0.6 m to the left of the centerline of B: after the body has left S, a corner stays
+// inside S1 for longer than the settle time. The event ends only after the body has left S1.
+TEST(LaneChangeBypassTest, bypass_end_waits_for_a_lane_after_s_that_the_branch_overlaps)
+{
+  test_maps::BypassMapOptions options;
+  options.branch_turn_direction = "right";
+  options.sibling_length_m = 30.0;
+  const auto cycles = drive_through_bypass(test_maps::make_bypass_map(options), 0, nullptr, 0.6);
+  const auto onset =
+    first_cycle(cycles, 0, [](const auto & c) { return c.state == DS::LANE_CHANGING; });
+  ASSERT_LT(onset, cycles.size());
+  const auto body_left_s =
+    first_cycle(cycles, onset, [](const auto & c) { return !c.covers_r_or_other_lanes; });
+  ASSERT_LT(body_left_s, cycles.size());
+  const auto body_left_s1 =
+    first_cycle(cycles, body_left_s, [](const auto & c) { return !c.covers_s1; });
+  ASSERT_LT(body_left_s1, cycles.size());
+  ASSERT_GT(body_left_s1, body_left_s + 7) << "a corner must stay inside S1 after the body left S";
+  const auto end = first_cycle(cycles, onset, [](const auto & c) { return !c.state; });
+  ASSERT_LT(end, cycles.size()) << "the event must end within the drive";
+  EXPECT_GE(end, body_left_s1 + 4) << "the event ends only after the body has left S1";
+  EXPECT_LE(end, body_left_s1 + 7) << "the event ends soon after the body has left S1";
+  EXPECT_EQ(cycles[end].published_state, DS::LANE_FOLLOWING);
+}
+
 // The footprint is fully inside B but still covers the line: the event stays LANE_CHANGING.
 TEST(LaneChangeBypassTest, bypass_event_stays_while_the_branch_footprint_covers_the_line)
 {
