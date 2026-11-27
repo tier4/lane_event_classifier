@@ -337,7 +337,7 @@ struct BypassCycle
   uint8_t published_state{DS::UNDEFINED};
   lanelet::Id reference_lane_id{lanelet::InvalId};
   bool is_on_route_before_branch_end{true};  // base_link has not reached the end of B
-  bool covers_r_or_other_lanes{false};       // a footprint corner is inside R or S (covered lanes)
+  bool covers_r_or_other_lanes{false};       // a footprint corner is inside R or S
   bool covers_s1{false};                     // a footprint corner is inside S1, the lane after S
   bool covers_line_from_branch{false};       // footprint fully inside B, and a corner inside S
   int departure_reset_count{0};              // trigger 2 resets so far (see Simulator)
@@ -864,10 +864,10 @@ TEST(LaneChangeBypassTest, bypass_event_ends_after_the_body_leaves_the_other_lan
   }
 }
 
-// S (40.0 m) is shorter than B (40.2 m), so S1 starts before the end of B, but B does not cross a
-// line of S1. The ego keeps to the left side of B and N: in N, a corner is 0.15 m over the left
+// S (40.0 m) is shorter than B (40.2 m), so S1 starts before the end of B, but S1 only touches B
+// at a corner. The ego keeps to the left side of B and N: in N, a corner is 0.15 m over the left
 // bound of N, inside S1. The event ends after the body has left R and S, not S1.
-TEST(LaneChangeBypassTest, bypass_end_skips_a_lane_whose_line_the_branch_does_not_cross)
+TEST(LaneChangeBypassTest, bypass_end_skips_a_lane_after_s_that_only_touches_the_branch)
 {
   test_maps::BypassMapOptions options;
   options.branch_turn_direction = "right";

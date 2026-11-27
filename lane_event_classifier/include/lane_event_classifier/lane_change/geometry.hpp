@@ -33,7 +33,7 @@ struct BypassLanes
 {
   lanelet::Id origin_lane_id{lanelet::InvalId};  // R: the reference lane before the split
   lanelet::Id branch_lane_id{lanelet::InvalId};  // B: the route branch
-  std::vector<lanelet::Id> covered_lane_ids;     // R, S, and the successors of S that B crosses
+  std::vector<lanelet::Id> covered_lane_ids;     // R, S, and the successors of S that overlap B
 };
 
 /** @brief Where the planned trajectory first crosses the reference lane's lateral boundary. */

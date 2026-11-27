@@ -125,7 +125,7 @@ struct BypassLine
   lanelet::Id branch_lane_id{lanelet::InvalId};
   lanelet::ConstLineString2d line;
   bool is_to_left{false};  // the line is the left bound of its lane, so the crossing is to the left
-  std::vector<lanelet::Id> other_lane_ids;  // S and the lane of the line (S or a successor of S)
+  std::vector<lanelet::Id> other_lane_ids;  // S and the successors of S whose area overlaps B
 };
 
 // The bypass lines of the reference lane (docs/lane_change.md, "Bypass branch"): a successor B on
@@ -184,6 +184,15 @@ std::vector<BypassLine> find_bypass_lines(
         continue;
       }
       const auto other_lanes = lanes_within(tracker, other_lane_id, branch_length_m);
+      // Covered lanes: S and each later lane whose area overlaps B. A lane that only touches B at
+      // a corner does not count, even when it starts before the end of B.
+      std::vector<lanelet::Id> other_lane_ids;
+      for (const auto & other_lane : other_lanes) {
+        if (
+          other_lane.id() == other_lane_id || lanelet::geometry::overlaps2d(other_lane, *branch)) {
+          other_lane_ids.push_back(other_lane.id());
+        }
+      }
       for (const auto & owner : other_lanes) {
         if (lanelet2_utils::is_shoulder_lane(owner)) {
           continue;
@@ -203,13 +212,7 @@ std::vector<BypassLine> find_bypass_lines(
             direction_near(branch_centerline, hit, angle_window_m),
             direction_near(bound, hit, angle_window_m));
           if (angle_deg < max_angle_deg) {
-            // Only S and the lane of the crossed line are covered: a later successor of S that
-            // starts within the length of B but has no crossed line does not hold the event.
-            std::vector<lanelet::Id> other_lane_ids{other_lane_id};
-            if (owner.id() != other_lane_id) {
-              other_lane_ids.push_back(owner.id());
-            }
-            bypass_lines.push_back({branch_lane_id, bound, is_left, std::move(other_lane_ids)});
+            bypass_lines.push_back({branch_lane_id, bound, is_left, other_lane_ids});
           }
         }
       }
