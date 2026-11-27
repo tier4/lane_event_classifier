@@ -42,7 +42,8 @@ public:
   [[nodiscard]] std::string name() const final { return "lane_change"; }
   [[nodiscard]] std::string debug_reason() const final { return debug_reason_; }
 
-  /** @brief During a bypass event: the branch and the route lanes after it, else empty. */
+  /** @brief During a bypass event: the branch and the route lanes in crossing_look_ahead_m after
+   * it, else empty. */
   [[nodiscard]] std::vector<lanelet::Id> departure_reset_lane_ids() const final;
 
 private:
