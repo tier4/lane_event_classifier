@@ -337,21 +337,28 @@ struct BypassCycle
   uint8_t published_state{DS::UNDEFINED};
   lanelet::Id reference_lane_id{lanelet::InvalId};
   bool is_on_route_before_branch_end{true};  // base_link has not reached the end of B
-  bool covers_r_or_other_lanes{false};       // a footprint corner is inside R, S, or S1
+  bool covers_r_or_other_lanes{false};       // a footprint corner is inside R or S (covered lanes)
+  bool covers_s1{false};                     // a footprint corner is inside S1, the lane after S
   bool covers_line_from_branch{false};       // footprint fully inside B, and a corner inside S
   int departure_reset_count{0};              // trigger 2 resets so far (see Simulator)
 };
 
 // Drives a bus footprint along R -> B -> N at 1 m per 100 ms cycle, waiting wait_cycles at the
 // start. The trajectory is the rest of the route path. The objects are the same in every cycle.
+// After the split, the path moves left_shift_m to the left of the centerline over 20 m.
 std::vector<BypassCycle> drive_through_bypass(
   const test_maps::BypassMap & bypass, int wait_cycles,
-  const autoware_perception_msgs::msg::PredictedObjects::ConstSharedPtr & objects = nullptr)
+  const autoware_perception_msgs::msg::PredictedObjects::ConstSharedPtr & objects = nullptr,
+  double left_shift_m = 0.0)
 {
   Simulator sim{bypass.map, make_config()};
   std::vector<lanelet::Id> route{bypass.r, bypass.b, bypass.n};
   route.insert(route.end(), bypass.lanes_after_n.cbegin(), bypass.lanes_after_n.cend());
-  const auto path = trajectory_along(bypass.map, route, 0.0);
+  auto path = trajectory_along(bypass.map, route, 0.0);
+  const double split_x = bypass.map->laneletLayer.get(bypass.r).centerline2d().back().x();
+  for (auto & point : path) {
+    point.y() += left_shift_m * std::clamp((point.x() - split_x) / 20.0, 0.0, 1.0);
+  }
   const auto inside = [&bypass](lanelet::Id lane_id, const lanelet::BasicPoint2d & point) {
     return lanelet::geometry::inside(bypass.map->laneletLayer.get(lane_id), point);
   };
@@ -373,10 +380,12 @@ std::vector<BypassCycle> drive_through_bypass(
     record.departure_reset_count = sim.departure_reset_count();
     record.reference_lane_id = sim.reference_lane_id();
     record.is_on_route_before_branch_end = ego.x() < branch_end_x;
-    record.covers_r_or_other_lanes =
-      std::any_of(footprint.begin(), footprint.end(), [&](const auto & corner) {
-        return inside(bypass.r, corner) || inside(bypass.s, corner) || inside(bypass.s1, corner);
-      });
+    record.covers_r_or_other_lanes = std::any_of(
+      footprint.begin(), footprint.end(),
+      [&](const auto & corner) { return inside(bypass.r, corner) || inside(bypass.s, corner); });
+    record.covers_s1 = std::any_of(footprint.begin(), footprint.end(), [&](const auto & corner) {
+      return inside(bypass.s1, corner);
+    });
     record.covers_line_from_branch =
       std::all_of(
         footprint.begin(), footprint.end(),
@@ -831,8 +840,8 @@ TEST(LaneChangeBypassTest, route_through_the_straight_lane_is_not_lane_change)
     lane_change_onset_cycle(bypass.map, route, trajectory, TurnIndicatorsReport::DISABLE, 20));
 }
 
-// The bypass event ends by the bypass end: after the body has left R, S, and S1, plus the settle
-// time (0.5 s, 5 cycles). Then LANE_FOLLOWING, with no UNKNOWN and no ABORTING_LANE_CHANGE.
+// The bypass event ends by the bypass end: after the body has left R and S, plus the settle time
+// (0.5 s, 5 cycles). Then LANE_FOLLOWING, with no UNKNOWN and no ABORTING_LANE_CHANGE.
 TEST(LaneChangeBypassTest, bypass_event_ends_after_the_body_leaves_the_other_lane)
 {
   test_maps::BypassMapOptions options;
@@ -853,6 +862,30 @@ TEST(LaneChangeBypassTest, bypass_event_ends_after_the_body_leaves_the_other_lan
     EXPECT_NE(cycle.published_state, DS::UNKNOWN);
     EXPECT_NE(cycle.state, DS::ABORTING_LANE_CHANGE);
   }
+}
+
+// S (40.0 m) is shorter than B (40.2 m), so S1 starts before the end of B, but B does not cross a
+// line of S1. The ego keeps to the left side of B and N: in N, a corner is 0.15 m over the left
+// bound of N, inside S1. The event ends after the body has left R and S, not S1.
+TEST(LaneChangeBypassTest, bypass_end_skips_a_lane_whose_line_the_branch_does_not_cross)
+{
+  test_maps::BypassMapOptions options;
+  options.branch_turn_direction = "right";
+  const auto cycles = drive_through_bypass(test_maps::make_bypass_map(options), 0, nullptr, 0.95);
+  const auto onset =
+    first_cycle(cycles, 0, [](const auto & c) { return c.state == DS::LANE_CHANGING; });
+  ASSERT_LT(onset, cycles.size());
+  const auto body_left =
+    first_cycle(cycles, onset, [](const auto & c) { return !c.covers_r_or_other_lanes; });
+  ASSERT_LT(body_left, cycles.size());
+  const auto in_s1_after_left =
+    first_cycle(cycles, body_left, [](const auto & c) { return c.covers_s1; });
+  ASSERT_LT(in_s1_after_left, cycles.size()) << "a corner must be inside S1 after the body left S";
+  const auto end = first_cycle(cycles, onset, [](const auto & c) { return !c.state; });
+  ASSERT_LT(end, cycles.size()) << "the event must end within the drive";
+  EXPECT_GE(end, body_left + 4) << "the event ends only after the body has left S";
+  EXPECT_LE(end, body_left + 7) << "the event does not wait for the body to leave S1";
+  EXPECT_EQ(cycles[end].published_state, DS::LANE_FOLLOWING);
 }
 
 // The footprint is fully inside B but still covers the line: the event stays LANE_CHANGING.
