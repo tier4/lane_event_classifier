@@ -71,6 +71,52 @@ forward until the arc length reaches `crossing_look_ahead_m`, and looks for the 
    traversed to get there — is the target lane, so the target is always a lane the settle check can
    confirm.
 
+### Bypass branch
+
+A route can leave the reference lane through a branch lanelet that moves across a painted lane line.
+The route lanelets connect as successors there, so the straight-on-route skip ends the walk above.
+For this reason, the bypass check runs first, before the straight-on-route skip.
+
+A bypass crossing needs all of these:
+
+1. The reference lane has two or more successors.
+2. One successor, the branch, is a route primitive and has at least one virtual bound.
+3. Another successor is not a road shoulder. It, or one of its successors that starts within the
+   length of the branch, has a bound that is not virtual. That bound is the crossed line.
+4. The centerline of the branch crosses that line at less than `bypass_max_crossing_angle_deg`.
+   The angle uses the directions of both lines over 1 m before and after the crossing point.
+5. The end of the branch lies at least `bypass_min_side_offset_m` to the side of the end of the
+   reference lane, across the end heading of the reference lane. In a lane split, the branch moves
+   less than one lane width, and the other successor moves away. That is not a lane change.
+
+The crossing point is the first point where the forward trajectory crosses a crossed line. The
+target lane is the branch. The side is the side of the crossed line: the left bound of its lane
+gives a change to the left, and the right bound a change to the right. The exemptions below do not
+apply to a bypass crossing. A branch often has `turn_direction` so that the turn signal comes on.
+
+At the onset of a bypass event, the classifier stores the bypass lanes: the reference lane, the
+branch, and the covered lanes. The covered lanes are the reference lane, the other successor, and
+its successors within the length of the branch whose area overlaps the branch. A successor that
+only touches the branch at a corner does not count. A bypass event ends by the bypass end, not by
+the settle: if no footprint point is inside a covered lane for `settle_confirm_duration_s`, the
+event ends. The bypass end replaces the settle while changing and while aborting. The branch
+overlaps the other successor at its start. So the footprint can be fully inside the branch while
+the body still covers the crossed line.
+
+The abort test and the abort completion of a bypass event use the stored reference lane. If the
+branch has no `turn_direction`, the held reference lane can move into the branch. A test against
+the branch then reads a path that continues on the route as a return.
+
+During a bypass event, the departure reset of the held reference lane also counts the branch and
+the route lanes in `crossing_look_ahead_m` after it. The walk measures distance, so short lanelets
+after the branch do not end the count early. If the branch has `turn_direction`, the held
+lane stays on the reference lane, and the ego drives through the branch. Without the branch in the
+count, the reset can end the event before the body has left the covered lanes.
+
+The [lane-crossing classifier](lane_crossing.md#finding-a-crossing) counts the same lanes as part of
+its straight lane sequence. So the body in the branch and in the lanes after it is not an
+intentional lane crossing. This is also true in the cycle in which the event ends.
+
 ### Exemptions
 
 A found crossing is dropped when any of these hold:
@@ -141,6 +187,8 @@ Defaults: [`param/lane_event_classifier.param.yaml`](../param/lane_event_classif
 | `crossing_persist_duration_s`   | 0.3     | Seconds a crossing (and an abort return) must persist before it is confirmed.                    |
 | `crossing_position_tolerance_m` | 2.0     | How far the crossing point may move and still count as the same crossing.                        |
 | `confidence_factor`             | 0.3     | Fraction the persistence window shrinks to when a confidence signal is present (0 < factor < 1). |
+| `bypass_max_crossing_angle_deg` | 30.0    | Largest angle between a bypass branch and the painted line it crosses (see Bypass branch).       |
+| `bypass_min_side_offset_m`      | 2.0     | Smallest side offset of the end of a bypass branch from the end of the reference lane.           |
 | `settle_confirm_duration_s`     | 0.7     | Seconds the footprint must stay fully inside the target route primitive to confirm a completion. |
 
 ## Design notes
